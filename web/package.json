@@ -2,23 +2,20 @@
 	"name": "webservice",
 	"version": "1.0.0",
 	"main": "app.js",
-	"directories": {
-		"test": "test"
-	},
 	"scripts": {
-		"test": "node --test test/**/*.test.js",
-		"start": "fastify start -l info app.js",
-		"dev": "fastify start -w -l info -P app.js"
+		"start": "fastify start -l info -o app.js",
+		"dev": "node --env-file=.env ./node_modules/fastify-cli/cli.js start -w -l info -P -o app.js -a 0.0.0.0"
 	},
 	"keywords": [],
 	"author": "",
-	"license": "ISC",
+	"license": "MIT",
 	"dependencies": {
-		"fastify": "^5.0.0",
-		"fastify-plugin": "^6.0.0",
 		"@fastify/autoload": "^6.0.0",
+		"@fastify/proxy-addr": "^5.1.1",
 		"@fastify/sensible": "^6.0.0",
-		"fastify-cli": "^8.0.2"
-	},
-	"devDependencies": {}
+		"fastify": "^5.0.0",
+		"fastify-cli": "^8.0.2",
+		"fastify-plugin": "^6.0.0",
+		"kafkajs": "^2.2.4"
+	}
 }
