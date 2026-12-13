@@ -10,64 +10,103 @@ The architecture separates traffic collection, risk analysis, and access control
 
 ## Architecture
 
-```text
-                         Internet
-                            |
-                            v
-                    +---------------+
-                    |   OpenResty   |
-                    |   Nginx + Lua |
-                    +-------+-------+
-                            |
-                      HTTP Request
-                            |
-                            v
-                    +---------------+
-                    | Web Application|
-                    |    Fastify    |
-                    +-------+-------+
-                            |
-                            v
-                       Access Log
-                            |
-                            v
-                    +---------------+
-                    |     Kafka     |
-                    |  web.request  |
-                    +-------+-------+
-                            |
-                            v
-                    +---------------+
-                    |  Risk Worker  |
-                    |    Node.js    |
-                    +-------+-------+
-                            |
-              +-------------+-------------+
-              |             |             |
-              v             v             v
-         Feature        Detection      Scoring
-        Extraction      Engine         Engine
-              |             |             |
-              +-------------+-------------+
-                            |
-                            v
-                    +---------------+
-                    |     Redis     |
-                    +-------+-------+
-                            |
-              +-------------+-------------+
-              |             |             |
-              v             v             v
-          Counters      Risk State    Access Lists
-                            |
-                            v
-                       OpenResty
-                            |
-                      +-----+-----+
-                      |           |
-                      v           v
-                    Allow       Block
+WebGuard uses a decoupled architecture to separate HTTP request handling from traffic collection and analysis.
+
+OpenResty handles incoming requests and performs access control, while Nginx Mirror asynchronously forwards request data to the WebGuard collection service. The collected events are sanitized and published to Kafka for downstream processing.
+
+```mermaid
+
+flowchart TB
+
+    Client(["Internet / Client"])
+    Entry["OpenResty / Nginx<br/>HTTP Request Entry"]
+    Access["Access Control / Lua"]
+    Decision{"Allow / Block"}
+
+    Client --> Entry
+    Entry --> Access
+    Access --> Decision
+
+    subgraph Business["Business Application"]
+        direction TB
+        Web["Web Application / Fastify"]
+        Response(["HTTP Response"])
+        Web --> Response
+    end
+
+    Decision -->|Allow| Web
+    Decision -->|Block| Blocked(["HTTP 403"])
+
+    subgraph Collection["WebGuard Traffic Collection"]
+        direction TB
+        Mirror["Nginx Mirror"]
+        Collector["Fastify Collector"]
+        Normalize["Event Normalization"]
+        Redaction["Sensitive Data Redaction"]
+        Mirror --> Collector --> Normalize --> Redaction
+    end
+
+    Entry -.->|Mirror Request| Mirror
+
+    Kafka[("Kafka / webguard-requests")]
+    Redaction --> Kafka
+
+    subgraph Analysis["Asynchronous Risk Analysis"]
+        direction TB
+        Worker["Risk Worker / Node.js"]
+
+        subgraph Modules["Risk Processing Modules"]
+            direction TB
+            Features["Feature Extraction"]
+            Detection["Behavior Detection"]
+            Scoring["Risk Scoring"]
+            Features --> Detection --> Scoring
+        end
+
+        Worker --> Features
+    end
+
+    Kafka -.->|Async Consumption| Worker
+
+    subgraph Redis["Redis / Risk State Management"]
+        direction LR
+        Counters[("Counters")]
+        RiskState[("Risk State")]
+        AccessLists[("Blacklist / Whitelist")]
+    end
+
+    Scoring --> Counters
+    Counters --> RiskState
+    RiskState --> AccessLists
+
+    AccessLists -.->|Risk State Lookup| Access
+
+    classDef implemented fill:#dcfce7,stroke:#16a34a,color:#166534
+    classDef planned fill:#fef3c7,stroke:#d97706,color:#92400e
+    classDef storage fill:#dbeafe,stroke:#2563eb,color:#1e40af
+
+    class Client,Entry,Access,Decision,Web,Response,Mirror,Collector,Normalize,Redaction,Blocked implemented
+    class Worker,Features,Detection,Scoring planned
+    class Kafka,Counters,RiskState,AccessLists storage
+
 ```
+
+**Data Flow:**
+
+1. **Request Entry:** OpenResty receives incoming HTTP requests and performs access control checks.
+2. **Access Control:** OpenResty checks its local shared-memory cache first, then queries Redis for blacklist information when necessary.
+3. **Request Forwarding:** Allowed requests are forwarded to the upstream web application. Blocked requests are rejected with HTTP 403.
+4. **Traffic Mirroring:** Nginx Mirror asynchronously forwards request data to the WebGuard collection service without changing the original application response.
+5. **Event Collection:** Fastify collects request and response metadata, normalizes the event structure, and sanitizes sensitive information.
+6. **Event Streaming:** Processed events are published to the `webguard-requests` Kafka topic.
+7. **Risk Analysis (Planned):** A downstream Risk Worker can consume Kafka events, extract behavioral features, detect anomalies, and calculate risk scores.
+8. **Risk State Updates (Planned):** Analysis results can be written to Redis and used by OpenResty for subsequent access control decisions.
+
+**Architecture Notes:**
+
+- Solid connections represent the currently implemented request collection and access control paths.
+- Dashed connections represent planned downstream risk analysis and automated risk state updates.
+- The collection and analysis layers are decoupled through Kafka, allowing additional consumers to be introduced independently.
 
 ## Core Components
 
